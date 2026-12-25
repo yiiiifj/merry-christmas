@@ -129,7 +129,9 @@ vec3 top_star(vec2 p, float t, vec3 tint) {
 }
 
 void main() {
-    vec2 uv = (gl_FragCoord.xy - 0.5 * res) / res.y;
+    // 自适应：按屏幕比例取较紧的一边，横屏保持原样，竖屏/窄屏不裁切
+    float fit = min(res.y / 1.02, res.x / 1.12);
+    vec2 uv = (gl_FragCoord.xy - 0.5 * res) / fit;
     uv /= zoom;
     uv.y += 0.12;
 
