@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>圣诞树流光版 · Merry Christmas</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+  }
+  #gl {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+  }
+  #tip {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    font: 13px/1.6 "Microsoft YaHei", Arial, sans-serif;
+    color: rgba(255, 255, 255, 0.45);
+    letter-spacing: 1px;
+    pointer-events: none;
+    transition: opacity 1.2s ease;
+  }
+  #err {
+    position: fixed;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 40px;
+    color: #ffb4b4;
+    font: 14px/1.8 "Microsoft YaHei", Arial, sans-serif;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="tip">滚轮缩放</div>
+<div id="err"></div>
+
+<script>
+const VERT = `#version 300 es
+in vec2 in_pos;
+void main() {
+    gl_Position = vec4(in_pos, 0.0, 1.0);
+}
+`;
+
+const FRAG = `#version 300 es
+precision highp float;
+
+uniform vec2 res;
+uniform float time;
+uniform float zoom;
+uniform sampler2D text_tex;
+uniform vec2 tex_size;
+uniform float text_h_world;
+uniform float text_skew;
+uniform vec2 text_center;
+
+out vec4 f_color;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
+
+const float Y_TOP = 0.45;
+const float Y_BOT = -0.35;
+const float R_MAX = 0.5;
+
+float get_radius(float y) {
+    if (y > Y_TOP || y < Y_BOT) return 0.0;
+    float t = (Y_TOP - y) / (Y_TOP - Y_BOT);
+    return t * R_MAX * (1.0 + 0.1 * sin(t * 3.14));
+}
+
+vec3 cycle_color(float t) {
+    float ph = fract(t);
+    vec3 c_y = vec3(1.00, 0.72, 0.12);
+    vec3 c_g = vec3(0.20, 1.00, 0.30);
+    vec3 c_r = vec3(1.00, 0.10, 0.08);
+
+    if (ph < 0.3333) {
+        return mix(c_y, c_g, smoothstep(0.0, 0.3333, ph));
+    }
+    if (ph < 0.6667) {
+        return mix(c_g, c_r, smoothstep(0.3333, 0.6667, ph));
+    }
+    return mix(c_r, c_y, smoothstep(0.6667, 1.0, ph));
+}
+
+vec3 top_star(vec2 p, float t, vec3 tint) {
+    vec2 d = p - vec2(0.0, Y_TOP + 0.05);
+    float r = length(d);
+    float ang = t * 0.5;
+    vec2 dr = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * d;
+
+    float core = exp(-r * r / (0.008 * 0.008)) * 3.0;
+    float glow = exp(-r * 15.0) * 1.5;
+    float rayX = exp(-abs(dr.x) / 0.004) * exp(-abs(dr.y) * 10.0) * 1.2;
+    float rayY = exp(-abs(dr.y) / 0.004) * exp(-abs(dr.x) * 10.0) * 1.2;
+    float flick = 0.9 + 0.1 * sin(t * 3.0);
+
+    vec3 base = mix(vec3(1.0, 0.88, 0.55), tint, 0.8);
+    vec3 halo = mix(base, vec3(1.0, 0.95, 0.85), 0.25);
+    return (base * core + halo * (glow + rayX + rayY)) * flick;
+}
+
+void main() {
+    vec2 uv = (gl_FragCoord.xy - 0.5 * res) / res.y;
+    uv /= zoom;
+    uv.y += 0.12;
+
+    float t = time;
+    vec3 band_col = cycle_color(t * 0.12);
+
+    vec3 col = mix(
+        vec3(0.005, 0.01, 0.03),
+        vec3(0.02, 0.05, 0.10),
+        smoothstep(-0.4, 0.5, uv.y)
+    );
+
+    vec2 star_cell = floor(uv * 100.0);
+    float sh = hash21(star_cell);
+    float star_mask = smoothstep(0.985, 0.995, sh);
+
+    if (star_mask > 0.0) {
+        vec2 fr = fract(uv * 100.0);
+        float d = length(fr - 0.5);
+        float star_glow = exp(-d * 12.0);
+        float phase = hash21(star_cell + 19.19) * 6.2832;
+        float freq = 1.5 + hash21(star_cell + 47.0) * 3.5;
+        float twinkle = 0.5 + 0.5 * sin(t * freq + phase);
+        vec3 star_col = mix(
+            vec3(0.85, 0.90, 1.00),
+            vec3(1.00, 0.92, 0.80),
+            hash21(star_cell + 3.7)
+        );
+        col += star_col * star_glow * (0.35 + 0.65 * twinkle) * star_mask;
+    }
+
+    float tree_R = get_radius(uv.y);
+    if (abs(uv.x) < tree_R) {
+        float z = sqrt(max(0.0, tree_R * tree_R - uv.x * uv.x));
+        float z_norm = z / max(tree_R, 0.001);
+        float angle = atan(uv.x, z);
+        float spiral_phase = angle * 4.0 + (Y_TOP - uv.y) * 25.0 - t * 2.0;
+        float line = pow(max(0.0, sin(spiral_phase)), 32.0);
+        float glow = exp(-abs(sin(spiral_phase)) * 5.0) * 0.5;
+
+        vec3 light_color = band_col;
+        float pulse = pow(
+            0.5 + 0.5 * sin((Y_TOP - uv.y) * 30.0 - t * 8.0),
+            4.0
+        );
+        light_color += light_color * pulse * 0.8;
+
+        float depth_fade = smoothstep(-0.2, 0.5, z_norm);
+        col += light_color * (line * 4.0 + glow) * depth_fade;
+    }
+
+    col += top_star(uv, t, band_col);
+
+    float tex_aspect = tex_size.x / tex_size.y;
+    float text_w_world = text_h_world * tex_aspect;
+    vec2 local = uv - text_center;
+    local.x -= local.y * text_skew;
+    vec2 tuv = local / vec2(text_w_world, text_h_world) + 0.5;
+
+    if (tuv.x >= 0.0 && tuv.x <= 1.0 && tuv.y >= 0.0 && tuv.y <= 1.0) {
+        float mask = texture(text_tex, tuv).r;
+        if (mask > 0.01) {
+            float breathe = 0.75 + 0.25 * sin(t * 1.5);
+            float sweep = fract(t * 0.2);
+            float dx = tuv.x - sweep;
+            float sweep_glow = exp(-dx * dx * 260.0) * 2.5;
+            col += band_col * mask * (1.5 * breathe + sweep_glow);
+        }
+    }
+
+    for (int i = 0; i < 50; i++) {
+        float fi = float(i);
+        float sx = hash21(vec2(fi, 0.0)) * 2.0 - 1.0;
+        float sp = 0.1 + hash21(vec2(fi, 1.0)) * 0.15;
+        float sy = 0.6 - mod(
+            t * sp + hash21(vec2(fi, 2.0)) * 1.5,
+            1.5
+        );
+        float wobble = sin(t * 0.8 + fi) * 0.03;
+        float sd = length(uv - vec2(sx + wobble, sy));
+        float size = 200.0 + hash21(vec2(fi, 3.0)) * 300.0;
+        col += vec3(0.9, 0.95, 1.0) * exp(-sd * size) * 0.8;
+    }
+
+    float brightness = dot(col, vec3(0.299, 0.587, 0.114));
+    if (brightness > 0.6) {
+        col += col * (brightness - 0.6) * 1.2;
+    }
+
+    float vig = 1.0 - length(uv * 0.7) * 0.5;
+    col *= vig;
+
+    f_color = vec4(col, 1.0);
+}
+`;
+
+const SKEW = 0.5;
+const TEXT_H_WORLD = 0.078;
+const TEXT_CENTER = [0.0, 0.575];
+const TEXT_HEIGHT_PX = 72;
+
+const canvas = document.getElementById('gl');
+const tipEl = document.getElementById('tip');
+const errEl = document.getElementById('err');
+
+function fail(msg) {
+  errEl.style.display = 'flex';
+  errEl.textContent = msg;
+  throw new Error(msg);
+}
+
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false });
+if (!gl) {
+  fail('当前浏览器不支持 WebGL2，无法显示该效果。请更换 Chrome / Edge / Firefox 新版本。');
+}
+
+function compileShader(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(sh);
+    gl.deleteShader(sh);
+    fail('着色器编译失败：' + log);
+  }
+  return sh;
+}
+
+const prog = gl.createProgram();
+gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VERT));
+gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FRAG));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+  fail('着色器链接失败：' + gl.getProgramInfoLog(prog));
+}
+
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(
+  gl.ARRAY_BUFFER,
+  new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]),
+  gl.STATIC_DRAW
+);
+const posLoc = gl.getAttribLocation(prog, 'in_pos');
+gl.enableVertexAttribArray(posLoc);
+gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+const uni = {
+  res: gl.getUniformLocation(prog, 'res'),
+  time: gl.getUniformLocation(prog, 'time'),
+  zoom: gl.getUniformLocation(prog, 'zoom'),
+  tex: gl.getUniformLocation(prog, 'text_tex'),
+  texSize: gl.getUniformLocation(prog, 'tex_size'),
+  textHW: gl.getUniformLocation(prog, 'text_h_world'),
+  textSkew: gl.getUniformLocation(prog, 'text_skew'),
+  textCenter: gl.getUniformLocation(prog, 'text_center')
+};
+
+// 用 canvas 2D 绘制文字，取出 alpha 遮罩，替代 Python 端的 Pillow + numpy
+function buildTextTexture(text, targetHeight, skew) {
+  const BIG = 128;
+  const pad = 24;
+  const font = `bold ${BIG}px Arial, "Helvetica Neue", Helvetica, sans-serif`;
+
+  const tmp = document.createElement('canvas');
+  const g = tmp.getContext('2d');
+  g.font = font;
+  const w = Math.ceil(g.measureText(text).width) + pad * 2;
+  const h = Math.ceil(BIG * 1.5);
+  tmp.width = w;
+  tmp.height = h;
+
+  g.font = font;
+  g.textBaseline = 'middle';
+  g.textAlign = 'left';
+  g.fillStyle = '#fff';
+  g.fillText(text, pad, h / 2);
+
+  const src = g.getImageData(0, 0, w, h).data;
+
+  let minX = w, maxX = -1, minY = h, maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (src[(y * w + x) * 4 + 3] > 8) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) fail('文字纹理生成失败');
+
+  const cw = maxX - minX + 1;
+  const ch = maxY - minY + 1;
+  const scale = targetHeight / ch;
+  const nw = Math.max(1, Math.round(cw * scale));
+
+  const padX = Math.round(targetHeight * skew / 2) + 2;
+  const outW = nw + padX * 2;
+  const outH = targetHeight;
+
+  const out = document.createElement('canvas');
+  out.width = outW;
+  out.height = outH;
+  const og = out.getContext('2d');
+  og.imageSmoothingEnabled = true;
+  og.imageSmoothingQuality = 'high';
+  og.drawImage(tmp, minX, minY, cw, ch, padX, 0, nw, targetHeight);
+
+  const pix = og.getImageData(0, 0, outW, outH).data;
+  const bytes = new Uint8Array(outW * outH);
+  // WebGL 纹理首行对应 t=0（底部），这里按行翻转，等价于原脚本的 np.flipud
+  for (let y = 0; y < outH; y++) {
+    const srcRow = outH - 1 - y;
+    for (let x = 0; x < outW; x++) {
+      bytes[y * outW + x] = pix[(srcRow * outW + x) * 4 + 3];
+    }
+  }
+  return { data: bytes, width: outW, height: outH };
+}
+
+const texData = buildTextTexture('Merry Christmas', TEXT_HEIGHT_PX, SKEW);
+
+const textTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, textTex);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+gl.texImage2D(
+  gl.TEXTURE_2D, 0, gl.R8,
+  texData.width, texData.height, 0,
+  gl.RED, gl.UNSIGNED_BYTE, texData.data
+);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+gl.useProgram(prog);
+gl.activeTexture(gl.TEXTURE0);
+gl.bindTexture(gl.TEXTURE_2D, textTex);
+gl.uniform1i(uni.tex, 0);
+gl.uniform2f(uni.texSize, texData.width, texData.height);
+gl.uniform1f(uni.textHW, TEXT_H_WORLD);
+gl.uniform1f(uni.textSkew, SKEW);
+gl.uniform2f(uni.textCenter, TEXT_CENTER[0], TEXT_CENTER[1]);
+
+let zoom = 1.0;
+
+window.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  zoom *= 1.0 + (-e.deltaY / 100) * 0.08;
+  zoom = Math.max(0.5, Math.min(3.0, zoom));
+  tipEl.style.opacity = '0';
+}, { passive: false });
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+  const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  gl.viewport(0, 0, w, h);
+  return { w, h };
+}
+
+setTimeout(() => { tipEl.style.opacity = '0'; }, 4000);
+
+const t0 = performance.now();
+
+function frame(now) {
+  const { w, h } = resize();
+  gl.useProgram(prog);
+  gl.bindVertexArray(vao);
+  gl.uniform2f(uni.res, w, h);
+  gl.uniform1f(uni.time, (now - t0) / 1000);
+  gl.uniform1f(uni.zoom, zoom);
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
